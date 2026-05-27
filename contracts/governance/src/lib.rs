@@ -36,7 +36,7 @@ mod types;
 pub use errors::GovError;
 pub use types::{
     DataKey, FundPayload, GovConfig, ParameterPayload, Proposal, ProposalPayload, ProposalStatus,
-    ProposalType, UpgradePayload, Vote,
+    ProposalType, UpgradePayload, Vote, MisconductTier, SlashingTier,
 };
 
 use soroban_sdk::{contract, contractimpl, token, Address, Env, String};
@@ -497,6 +497,95 @@ impl GovernanceContract {
 
         env.storage().instance().set(&DataKey::Config, &new_config);
         Storage::bump_instance(&env);
+        Ok(())
+    }
+
+    /// Sets a dynamic slashing tier config. Admin only.
+    pub fn set_slashing_tier(
+        env: Env,
+        caller: Address,
+        tier: MisconductTier,
+        victim_ratio_bps: u32,
+        treasury_ratio_bps: u32,
+        total_penalty_bps: u32,
+    ) -> Result<(), GovError> {
+        Storage::require_initialized(&env)?;
+        caller.require_auth();
+
+        let admin = Storage::admin(&env)?;
+        if caller != admin {
+            return Err(GovError::AdminOnly);
+        }
+
+        if victim_ratio_bps + treasury_ratio_bps > total_penalty_bps {
+            return Err(GovError::InvalidParameter);
+        }
+
+        let config = SlashingTier {
+            victim_ratio_bps,
+            treasury_ratio_bps,
+            total_penalty_bps,
+        };
+        env.storage()
+            .instance()
+            .set(&DataKey::SlashingTierConfig(tier), &config);
+        Storage::bump_instance(&env);
+        Ok(())
+    }
+
+    /// Sets the governance treasury address. Admin only.
+    pub fn set_treasury(env: Env, caller: Address, treasury: Address) -> Result<(), GovError> {
+        Storage::require_initialized(&env)?;
+        caller.require_auth();
+        let admin = Storage::admin(&env)?;
+        if caller != admin {
+            return Err(GovError::AdminOnly);
+        }
+        env.storage().instance().set(&DataKey::Treasury, &treasury);
+        Storage::bump_instance(&env);
+        Ok(())
+    }
+
+    /// Executes a slashing operation dynamically based on the misconduct tier.
+    pub fn execute_slashing(
+        env: Env,
+        caller: Address,
+        slashed_user: Address,
+        victim: Address,
+        amount: i128,
+        tier: MisconductTier,
+        token: Address,
+    ) -> Result<(), GovError> {
+        Storage::require_initialized(&env)?;
+        caller.require_auth();
+        // Typically only allowed by an arbiter or admin. For simplicity, enforcing admin here.
+        let admin = Storage::admin(&env)?;
+        if caller != admin {
+            return Err(GovError::AdminOnly);
+        }
+
+        let tier_config: SlashingTier = env
+            .storage()
+            .instance()
+            .get(&DataKey::SlashingTierConfig(tier))
+            .ok_or(GovError::InvalidParameter)?;
+
+        let victim_amount = amount * (tier_config.victim_ratio_bps as i128) / (tier_config.total_penalty_bps as i128);
+        let treasury_amount = amount * (tier_config.treasury_ratio_bps as i128) / (tier_config.total_penalty_bps as i128);
+
+        let token_client = token::Client::new(&env, &token);
+        if victim_amount > 0 {
+            token_client.transfer(&slashed_user, &victim, &victim_amount);
+        }
+        if treasury_amount > 0 {
+            if let Some(treasury) = env.storage().instance().get::<_, Address>(&DataKey::Treasury) {
+                token_client.transfer(&slashed_user, &treasury, &treasury_amount);
+            }
+        }
+
+        // Emit an event here conceptually
+        env.events().publish((soroban_sdk::symbol_short!("slash"),), (slashed_user, amount, victim_amount, treasury_amount));
+
         Ok(())
     }
 

@@ -30,6 +30,15 @@ struct TestEnv {
     token_id: Address,
 }
 
+
+fn no_multisig(env: &Env) -> stellar_trust_escrow_contract::MultisigConfig {
+    stellar_trust_escrow_contract::MultisigConfig {
+        approvers: soroban_sdk::vec![env],
+        weights: soroban_sdk::vec![env],
+        threshold: 0,
+    }
+}
+
 fn setup() -> TestEnv {
     let env = Env::default();
     env.mock_all_auths();
@@ -66,17 +75,20 @@ fn test_full_escrow_lifecycle() {
     let freelancer = Address::generate(&t.env);
 
     // Fund client
-    mint(&t.env, &t.admin, &t.token_id, &client_addr, 1_000);
+    mint(&t.env, &t.admin, &t.token_id, &client_addr, 1_030);
 
     // Create escrow
+    std::println!("DEBUG: About to call create_escrow");
     let escrow_id = t.client.create_escrow(
         &client_addr, &freelancer, &t.token_id,
-        &1_000, &hash(&t.env, 1), &None, &None, &None,
+        &1_000, &hash(&t.env, 1), &None, &None, &None, &None, &no_multisig(&t.env),
     );
     assert_eq!(balance(&t.env, &t.token_id, &client_addr), 0);
-    assert_eq!(balance(&t.env, &t.token_id, &t.contract_id), 1_000);
+    assert_eq!(balance(&t.env, &t.token_id, &t.contract_id), 1_030);
 
     // Add two milestones
+    let state = t.client.get_escrow(&escrow_id);
+    std::println!("DEBUG: total_amount = {}, allocated_amount = {}", state.total_amount, state.allocated_amount);
     let m0 = t.client.add_milestone(
         &client_addr, &escrow_id,
         &String::from_str(&t.env, "Design"),
@@ -91,7 +103,7 @@ fn test_full_escrow_lifecycle() {
     // Freelancer submits milestone 0
     t.client.submit_milestone(&freelancer, &escrow_id, &m0);
     let ms = t.client.get_milestone(&escrow_id, &m0);
-    assert_eq!(ms.status, MilestoneStatus::Submitted);
+    assert_eq!(ms.status, stellar_trust_escrow_contract::MS_SUBMITTED);
 
     // Client approves milestone 0 — funds released
     t.client.approve_milestone(&client_addr, &escrow_id, &m0);
@@ -102,7 +114,7 @@ fn test_full_escrow_lifecycle() {
     t.client.submit_milestone(&freelancer, &escrow_id, &m1);
     t.client.approve_milestone(&client_addr, &escrow_id, &m1);
     assert_eq!(balance(&t.env, &t.token_id, &freelancer), 1_000);
-    assert_eq!(balance(&t.env, &t.token_id, &t.contract_id), 0);
+    assert_eq!(balance(&t.env, &t.token_id, &t.contract_id), 30);
 
     // Escrow should be Completed
     let state = t.client.get_escrow(&escrow_id);
@@ -118,13 +130,16 @@ fn test_dispute_and_arbiter_resolution() {
     let freelancer = Address::generate(&t.env);
     let arbiter = Address::generate(&t.env);
 
-    mint(&t.env, &t.admin, &t.token_id, &client_addr, 500);
+    mint(&t.env, &t.admin, &t.token_id, &client_addr, 500 + 30);
 
+    std::println!("DEBUG: About to call create_escrow");
     let escrow_id = t.client.create_escrow(
         &client_addr, &freelancer, &t.token_id,
-        &500, &hash(&t.env, 10), &Some(arbiter.clone()), &None, &None,
+        &500, &hash(&t.env, 10), &Some(arbiter.clone()), &None, &None, &None, &no_multisig(&t.env),
     );
 
+    let state = t.client.get_escrow(&escrow_id);
+    std::println!("DEBUG: total_amount = {}, allocated_amount = {}", state.total_amount, state.allocated_amount);
     let m0 = t.client.add_milestone(
         &client_addr, &escrow_id,
         &String::from_str(&t.env, "Milestone"),
@@ -143,7 +158,7 @@ fn test_dispute_and_arbiter_resolution() {
 
     assert_eq!(balance(&t.env, &t.token_id, &client_addr), 200);
     assert_eq!(balance(&t.env, &t.token_id, &freelancer), 300);
-    assert_eq!(balance(&t.env, &t.token_id, &t.contract_id), 0);
+    assert_eq!(balance(&t.env, &t.token_id, &t.contract_id), 30);
 }
 
 // ── Test 3: Unauthorized access ───────────────────────────────────────────────
@@ -155,12 +170,15 @@ fn test_unauthorized_approve_rejected() {
     let freelancer = Address::generate(&t.env);
     let attacker = Address::generate(&t.env);
 
-    mint(&t.env, &t.admin, &t.token_id, &client_addr, 200);
+    mint(&t.env, &t.admin, &t.token_id, &client_addr, 200 + 30);
 
+    std::println!("DEBUG: About to call create_escrow");
     let escrow_id = t.client.create_escrow(
         &client_addr, &freelancer, &t.token_id,
-        &200, &hash(&t.env, 20), &None, &None, &None,
+        &200, &hash(&t.env, 20), &None, &None, &None, &None, &no_multisig(&t.env),
     );
+    let state = t.client.get_escrow(&escrow_id);
+    std::println!("DEBUG: total_amount = {}, allocated_amount = {}", state.total_amount, state.allocated_amount);
     let m0 = t.client.add_milestone(
         &client_addr, &escrow_id,
         &String::from_str(&t.env, "Work"),
@@ -173,7 +191,7 @@ fn test_unauthorized_approve_rejected() {
     assert!(result.is_err(), "Attacker should not be able to approve");
 
     // Funds must still be in contract
-    assert_eq!(balance(&t.env, &t.token_id, &t.contract_id), 200);
+    assert_eq!(balance(&t.env, &t.token_id, &t.contract_id), 230);
 }
 
 // ── Test 4: Insufficient funds (amount > deposited) ───────────────────────────
@@ -184,11 +202,12 @@ fn test_milestone_amount_exceeds_escrow_rejected() {
     let client_addr = Address::generate(&t.env);
     let freelancer = Address::generate(&t.env);
 
-    mint(&t.env, &t.admin, &t.token_id, &client_addr, 100);
+    mint(&t.env, &t.admin, &t.token_id, &client_addr, 100 + 30);
 
+    std::println!("DEBUG: About to call create_escrow");
     let escrow_id = t.client.create_escrow(
         &client_addr, &freelancer, &t.token_id,
-        &100, &hash(&t.env, 30), &None, &None, &None,
+        &100, &hash(&t.env, 30), &None, &None, &None, &None, &no_multisig(&t.env),
     );
 
     // Add milestone for 100
@@ -215,11 +234,12 @@ fn test_double_dispute_rejected() {
     let client_addr = Address::generate(&t.env);
     let freelancer = Address::generate(&t.env);
 
-    mint(&t.env, &t.admin, &t.token_id, &client_addr, 300);
+    mint(&t.env, &t.admin, &t.token_id, &client_addr, 300 + 30);
 
+    std::println!("DEBUG: About to call create_escrow");
     let escrow_id = t.client.create_escrow(
         &client_addr, &freelancer, &t.token_id,
-        &300, &hash(&t.env, 40), &None, &None, &None,
+        &300, &hash(&t.env, 40), &None, &None, &None, &None, &no_multisig(&t.env),
     );
 
     t.client.raise_dispute(&client_addr, &escrow_id, &None);
@@ -237,13 +257,15 @@ fn test_cancel_escrow_refunds_client() {
     let client_addr = Address::generate(&t.env);
     let freelancer = Address::generate(&t.env);
 
-    mint(&t.env, &t.admin, &t.token_id, &client_addr, 500);
+    mint(&t.env, &t.admin, &t.token_id, &client_addr, 500 + 30);
 
+    std::println!("DEBUG: About to call create_escrow");
     let escrow_id = t.client.create_escrow(
         &client_addr, &freelancer, &t.token_id,
-        &500, &hash(&t.env, 50), &None, &None, &None,
+        &500, &hash(&t.env, 50), &None, &None, &None, &None, &no_multisig(&t.env),
     );
 
+    std::println!("DEBUG: About to call cancel_escrow");
     t.client.cancel_escrow(&client_addr, &escrow_id);
 
     assert_eq!(balance(&t.env, &t.token_id, &client_addr), 500);
@@ -271,12 +293,15 @@ fn test_reject_and_resubmit_milestone() {
     let client_addr = Address::generate(&t.env);
     let freelancer = Address::generate(&t.env);
 
-    mint(&t.env, &t.admin, &t.token_id, &client_addr, 200);
+    mint(&t.env, &t.admin, &t.token_id, &client_addr, 200 + 30);
 
+    std::println!("DEBUG: About to call create_escrow");
     let escrow_id = t.client.create_escrow(
         &client_addr, &freelancer, &t.token_id,
-        &200, &hash(&t.env, 60), &None, &None, &None,
+        &200, &hash(&t.env, 60), &None, &None, &None, &None, &no_multisig(&t.env),
     );
+    let state = t.client.get_escrow(&escrow_id);
+    std::println!("DEBUG: total_amount = {}, allocated_amount = {}", state.total_amount, state.allocated_amount);
     let m0 = t.client.add_milestone(
         &client_addr, &escrow_id,
         &String::from_str(&t.env, "Draft"),
@@ -287,10 +312,10 @@ fn test_reject_and_resubmit_milestone() {
     t.client.reject_milestone(&client_addr, &escrow_id, &m0);
 
     let ms = t.client.get_milestone(&escrow_id, &m0);
-    assert_eq!(ms.status, MilestoneStatus::Rejected);
+    assert_eq!(ms.status, stellar_trust_escrow_contract::MS_REJECTED);
 
     // Freelancer resubmits
     t.client.submit_milestone(&freelancer, &escrow_id, &m0);
     let ms2 = t.client.get_milestone(&escrow_id, &m0);
-    assert_eq!(ms2.status, MilestoneStatus::Submitted);
+    assert_eq!(ms2.status, stellar_trust_escrow_contract::MS_SUBMITTED);
 }

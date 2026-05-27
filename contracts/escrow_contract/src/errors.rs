@@ -135,4 +135,12 @@ pub enum EscrowError {
 
     // ── Admin Transfer ───────────────────────────────────────────────────────
     // Note: discriminant 59 is reserved / unused.
+
+    // ── New Features (Issues 72, 74, 75) ─────────────────────────────────────
+    /// Invalid upgrade proposal or hash mismatch
+    InvalidUpgrade = 60,
+    /// Invalid meta-transaction signature
+    SignatureInvalid = 61,
+    /// Token buyback swap failed
+    SwapFailed = 62,
 }

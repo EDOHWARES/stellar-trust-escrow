@@ -619,6 +619,16 @@ pub enum ProposalPayload {
     Text(String),
 }
 
+/// A proposed contract upgrade.
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct UpgradeProposal {
+    /// The target WASM hash for the upgrade
+    pub wasm_hash: BytesN<32>,
+    /// The ledger timestamp when this proposal can be executed
+    pub execution_time: u64,
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // STORAGE KEYS
 // ─────────────────────────────────────────────────────────────────────────────
@@ -678,4 +688,19 @@ pub enum DataKey {
     MinArbiterReputation,
     /// Governance contract address for dispute escalation — value: Address
     GovernanceContract,
+    /// Pending upgrade proposal — value: UpgradeProposal
+    UpgradeProposal,
+    /// Buyback and burn configuration — value: BuybackConfig
+    BuybackConfig,
+}
+
+/// Buyback configuration for automated swaps.
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct BuybackConfig {
+    pub fee_bps: u32,
+    pub buyback_percentage: u32,
+    pub swap_pool: Address,
+    pub utility_token: Address,
+    pub burn_address: Address,
 }

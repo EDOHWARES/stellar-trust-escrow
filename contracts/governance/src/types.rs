@@ -145,4 +145,24 @@ pub enum DataKey {
     Proposal(u64),
     /// Whether `voter` has voted on proposal `id`: (proposal_id, voter)
     HasVoted(u64, Address),
+    /// Slashing tier config: (MisconductTier) -> SlashingTier
+    SlashingTierConfig(MisconductTier),
+    /// Governance treasury address
+    Treasury,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum MisconductTier {
+    Tier1, // Minor (e.g. delayed response)
+    Tier2, // Moderate (e.g. metadata tampering)
+    Tier3, // Severe (e.g. verified collusion)
+}
+
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct SlashingTier {
+    pub victim_ratio_bps: u32,
+    pub treasury_ratio_bps: u32,
+    pub total_penalty_bps: u32,
 }

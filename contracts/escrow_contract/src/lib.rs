@@ -1623,7 +1623,7 @@ impl EscrowContract {
         }
 
         if title.len() > MAX_STRING_LEN {
-            return Err(EscrowError::InvalidEscrowAmount);
+            return Err(EscrowError::StringTooLong);
         }
 
         let mut meta = ContractStorage::load_escrow_meta_with_rent(&env, escrow_id)?;
